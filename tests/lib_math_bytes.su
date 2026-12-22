@@ -1,0 +1,25 @@
+# math.su / bytes.su feature test.
+# sin/ln are native primitives; M_PI/M_E arrive as macros;
+# set_bytes/clear_bytes are the memset analogs.
+$include "../src/libs/math.su"
+$include "../src/libs/bytes.su"
+
+init(ret): arg_cnt arg_vec [
+    sin(s): M_PI
+    print(_): s
+    ln(l): M_E
+    print(_): l
+    vec(v): ""
+    push(_): v 1
+    push(_): v 2
+    push(_): v 3
+    set_bytes(_): 9 v
+    at(a0): v 0
+    at(a1): v 2
+    print(_): a0
+    print(_): a1
+    clear_bytes(_): v
+    at(a2): v 0
+    print(_): a2
+    set(ret): 0
+]

@@ -1,0 +1,1382 @@
+# strings.su - text and number formatting helpers, written in USSR.
+# Library-provided functions (pure USSR, no native code):
+#   str_from_int(r): n            -> decimal text of an integer
+#   str_trunc(r): x               -> integer part of a number, toward zero
+#                                    (USSR "/" always yields a real; use
+#                                    str_trunc(q): {a / b} for integer
+#                                    division of exact quotients)
+#   str_from_number(r): x digits  -> x rounded to `digits` decimals; trailing
+#                                    zeros (and a bare ".") are dropped, so
+#                                    whole values print as integers
+#   str_to_number(r): s           -> integer or real parsed from decimal text
+#                                    with optional sign, fraction and
+#                                    exponent; surrounding blanks are ignored;
+#                                    null when s is not a number
+#   str_lower(r): s               -> copy with ASCII letters in lower case
+#   str_find(r): s needle from    -> first index >= from of needle, or -1
+#   str_trim(r): s                -> s without leading/trailing blanks
+#                                    (space, tab, CR, LF)
+#   str_repeat(r): s count        -> s repeated count times
+#   utf8_* helpers (end of file)  -> step through UTF-8 text by character
+#   str_int_limit(r):             -> largest value str_trunc accepts: 2^62
+#                                    (integers are 64-bit everywhere; the
+#                                    margin keeps str_trunc's sums in range)
+# str_from_number lowers `digits` when x * 10^digits would pass that limit,
+# so very large values print with fewer decimals instead of overflowing.
+# Temporaries use the _str prefix; parameters are restored after each call.
+$once
+
+str_int_limit(r): [
+    # str_trunc adds powers of two up to x / 2 to a sum below x: with x at
+    # most 2^62 the sum stays below 2^63.
+    set(r): 4611686018427387904
+]
+
+# "/" always produces a real, so digits come from subtracting powers of ten.
+str_from_int(r): n [
+    set(_stri_n): n
+    set(_stri_neg): {_stri_n < 0}
+    if(_): _stri_neg [
+        set(_stri_n): {0 - _stri_n}
+    ]
+    vec(_stri_pow): ""
+    push(_): _stri_pow 1
+    set(_stri_p): 1
+    # Compare against n / 10 (a real) so the next power never overflows.
+    while(_): {_stri_p <= _stri_n / 10} [
+        set(_stri_p): {_stri_p * 10}
+        push(_): _stri_pow _stri_p
+    ]
+    len(_stri_k): _stri_pow
+    set(_stri_out): ""
+    while(_): {_stri_k > 0} [
+        set(_stri_k): {_stri_k - 1}
+        at(_stri_p): _stri_pow _stri_k
+        set(_stri_d): 0
+        while(_): {_stri_n >= _stri_p} [
+            set(_stri_n): {_stri_n - _stri_p}
+            set(_stri_d): {_stri_d + 1}
+        ]
+        at(_stri_c): "0123456789" _stri_d
+        concat(_stri_out): _stri_out _stri_c
+    ]
+    if(_): _stri_neg [
+        concat(_stri_out): "-" _stri_out
+    ]
+    set(r): _stri_out
+]
+
+str_trunc(r): x [
+    set(_strt_x): x
+    set(_strt_neg): {_strt_x < 0}
+    if(_): _strt_neg [
+        set(_strt_x): {0 - _strt_x}
+    ]
+    str_int_limit(_strt_max):
+    if(_): {_strt_x > _strt_max} [
+        print(_): "str_trunc: value is too large for an integer"
+        set(_strt_x): 0
+    ]
+    set(_strt_i): 0
+    set(_strt_p): 1
+    while(_): {_strt_p <= _strt_x / 2} [
+        set(_strt_p): {_strt_p * 2}
+    ]
+    while(_): {_strt_p >= 1} [
+        if(_): {_strt_i + _strt_p <= _strt_x} [
+            set(_strt_i): {_strt_i + _strt_p}
+        ]
+        set(_strt_p): {_strt_p >> 1}
+    ]
+    if(_): _strt_neg [
+        set(_strt_i): {0 - _strt_i}
+    ]
+    set(r): _strt_i
+]
+
+str_from_number(r): x digits [
+    str_trunc(_strn_t): x
+    if(_): {_strn_t = x} [
+        str_from_int(r): _strn_t
+    ]
+    else(_): [
+        set(_strn_neg): {x < 0}
+        set(_strn_ax): x
+        if(_): _strn_neg [
+            set(_strn_ax): {0 - x}
+        ]
+        str_int_limit(_strn_max):
+        set(_strn_scale): 1
+        set(_strn_k): 0
+        set(_strn_digits): 0
+        while(_): {_strn_k < digits && (_strn_ax + 1) * _strn_scale * 10.0 < _strn_max} [
+            set(_strn_scale): {_strn_scale * 10}
+            set(_strn_k): {_strn_k + 1}
+        ]
+        set(_strn_digits): _strn_k
+        str_trunc(_strn_n): {_strn_ax * _strn_scale + 0.5}
+        set(_strn_frac): {_strn_n % _strn_scale}
+        str_trunc(_strn_ip): {(_strn_n - _strn_frac) / _strn_scale}
+        str_from_int(_strn_text): _strn_ip
+        if(_): {_strn_frac > 0} [
+            str_from_int(_strn_ftext): _strn_frac
+            len(_strn_flen): _strn_ftext
+            while(_): {_strn_flen < _strn_digits} [
+                concat(_strn_ftext): "0" _strn_ftext
+                set(_strn_flen): {_strn_flen + 1}
+            ]
+            set(_strn_last): {_strn_flen - 1}
+            byte(_strn_b): _strn_ftext _strn_last
+            while(_): {_strn_b = 48} [
+                set(_strn_flen): _strn_last
+                set(_strn_last): {_strn_last - 1}
+                byte(_strn_b): _strn_ftext _strn_last
+            ]
+            slice(_strn_ftext): _strn_ftext 0 _strn_flen
+            concat(_strn_text): _strn_text "." _strn_ftext
+        ]
+        if(_): {_strn_neg && _strn_n > 0} [
+            concat(_strn_text): "-" _strn_text
+        ]
+        set(r): _strn_text
+    ]
+]
+
+str_is_blank_byte(r): b [
+    set(r): {b = 32 || b = 9 || b = 13 || b = 10}
+]
+
+str_trim(r): s [
+    len(_strtr_n): s
+    set(_strtr_a): 0
+    set(_strtr_go): {_strtr_a < _strtr_n}
+    while(_): _strtr_go [
+        byte(_strtr_b): s _strtr_a
+        str_is_blank_byte(_strtr_go): _strtr_b
+        if(_): _strtr_go [
+            set(_strtr_a): {_strtr_a + 1}
+            set(_strtr_go): {_strtr_a < _strtr_n}
+        ]
+    ]
+    set(_strtr_z): _strtr_n
+    set(_strtr_go): {_strtr_z > _strtr_a}
+    while(_): _strtr_go [
+        byte(_strtr_b): s {_strtr_z - 1}
+        str_is_blank_byte(_strtr_go): _strtr_b
+        if(_): _strtr_go [
+            set(_strtr_z): {_strtr_z - 1}
+            set(_strtr_go): {_strtr_z > _strtr_a}
+        ]
+    ]
+    slice(r): s _strtr_a {_strtr_z - _strtr_a}
+]
+
+str_to_number(r): s [
+    str_trim(_stnum_s): s
+    len(_stnum_n): _stnum_s
+    set(_stnum_i): 0
+    set(_stnum_sign): 1
+    set(_stnum_ok): {_stnum_n > 0}
+    set(_stnum_real): false
+    set(_stnum_digits): 0
+    set(_stnum_int): 0
+    set(_stnum_val): 0.0
+    if(_): _stnum_ok [
+        byte(_stnum_b): _stnum_s 0
+        if(_): {_stnum_b = 45 || _stnum_b = 43} [
+            if(_): {_stnum_b = 45} [
+                set(_stnum_sign): {0 - 1}
+            ]
+            set(_stnum_i): 1
+        ]
+    ]
+    # integer part
+    set(_stnum_go): {_stnum_ok && _stnum_i < _stnum_n}
+    while(_): _stnum_go [
+        byte(_stnum_b): _stnum_s _stnum_i
+        set(_stnum_go): {_stnum_b >= 48 && _stnum_b <= 57}
+        if(_): _stnum_go [
+            set(_stnum_int): {_stnum_int * 10 + (_stnum_b - 48)}
+            set(_stnum_val): {_stnum_val * 10.0 + (_stnum_b - 48)}
+            set(_stnum_digits): {_stnum_digits + 1}
+            set(_stnum_i): {_stnum_i + 1}
+            set(_stnum_go): {_stnum_i < _stnum_n}
+        ]
+    ]
+    # fraction
+    if(_): {_stnum_ok && _stnum_i < _stnum_n} [
+        byte(_stnum_b): _stnum_s _stnum_i
+        if(_): {_stnum_b = 46} [
+            set(_stnum_real): true
+            set(_stnum_i): {_stnum_i + 1}
+            set(_stnum_place): 0.1
+            set(_stnum_go): {_stnum_i < _stnum_n}
+            while(_): _stnum_go [
+                byte(_stnum_b): _stnum_s _stnum_i
+                set(_stnum_go): {_stnum_b >= 48 && _stnum_b <= 57}
+                if(_): _stnum_go [
+                    set(_stnum_val): {_stnum_val + (_stnum_b - 48) * _stnum_place}
+                    set(_stnum_place): {_stnum_place / 10.0}
+                    set(_stnum_digits): {_stnum_digits + 1}
+                    set(_stnum_i): {_stnum_i + 1}
+                    set(_stnum_go): {_stnum_i < _stnum_n}
+                ]
+            ]
+        ]
+    ]
+    if(_): {_stnum_digits = 0} [
+        set(_stnum_ok): false
+    ]
+    # exponent
+    if(_): {_stnum_ok && _stnum_i < _stnum_n} [
+        byte(_stnum_b): _stnum_s _stnum_i
+        if(_): {_stnum_b = 101 || _stnum_b = 69} [
+            set(_stnum_real): true
+            set(_stnum_i): {_stnum_i + 1}
+            set(_stnum_esign): 1
+            set(_stnum_exp): 0
+            set(_stnum_edigits): 0
+            if(_): {_stnum_i < _stnum_n} [
+                byte(_stnum_b): _stnum_s _stnum_i
+                if(_): {_stnum_b = 45 || _stnum_b = 43} [
+                    if(_): {_stnum_b = 45} [
+                        set(_stnum_esign): {0 - 1}
+                    ]
+                    set(_stnum_i): {_stnum_i + 1}
+                ]
+            ]
+            set(_stnum_go): {_stnum_i < _stnum_n}
+            while(_): _stnum_go [
+                byte(_stnum_b): _stnum_s _stnum_i
+                set(_stnum_go): {_stnum_b >= 48 && _stnum_b <= 57}
+                if(_): _stnum_go [
+                    set(_stnum_exp): {_stnum_exp * 10 + (_stnum_b - 48)}
+                    set(_stnum_edigits): {_stnum_edigits + 1}
+                    set(_stnum_i): {_stnum_i + 1}
+                    set(_stnum_go): {_stnum_i < _stnum_n}
+                ]
+            ]
+            if(_): {_stnum_edigits = 0 || _stnum_exp > 308} [
+                set(_stnum_ok): false
+            ]
+            while(_): {_stnum_ok && _stnum_exp > 0} [
+                if(_): {_stnum_esign > 0} [
+                    set(_stnum_val): {_stnum_val * 10.0}
+                ]
+                else(_): [
+                    set(_stnum_val): {_stnum_val / 10.0}
+                ]
+                set(_stnum_exp): {_stnum_exp - 1}
+            ]
+        ]
+    ]
+    if(_): {_stnum_i != _stnum_n} [
+        set(_stnum_ok): false
+    ]
+    if(_): {_stnum_ok && _stnum_real = false && _stnum_digits > 18} [
+        set(_stnum_real): true
+    ]
+    set(r): null
+    if(_): _stnum_ok [
+        if(_): _stnum_real [
+            set(r): {_stnum_val * _stnum_sign}
+        ]
+        else(_): [
+            set(r): {_stnum_int * _stnum_sign}
+        ]
+    ]
+]
+
+str_lower(r): s [
+    len(_strl_n): s
+    set(_strl_i): 0
+    set(_strl_out): ""
+    while(_): {_strl_i < _strl_n} [
+        byte(_strl_b): s _strl_i
+        if(_): {_strl_b >= 65 && _strl_b <= 90} [
+            at(_strl_c): "abcdefghijklmnopqrstuvwxyz" {_strl_b - 65}
+        ]
+        else(_): [
+            at(_strl_c): s _strl_i
+        ]
+        concat(_strl_out): _strl_out _strl_c
+        set(_strl_i): {_strl_i + 1}
+    ]
+    set(r): _strl_out
+]
+
+str_find(r): s needle from [
+    len(_strf_n): s
+    len(_strf_m): needle
+    set(_strf_i): from
+    set(_strf_at): {0 - 1}
+    if(_): {_strf_i < 0} [
+        set(_strf_i): 0
+    ]
+    while(_): {_strf_at < 0 && _strf_i + _strf_m <= _strf_n} [
+        slice(_strf_piece): s _strf_i _strf_m
+        if(_): {_strf_piece = needle} [
+            set(_strf_at): _strf_i
+        ]
+        set(_strf_i): {_strf_i + 1}
+    ]
+    set(r): _strf_at
+]
+
+str_repeat(r): s count [
+    set(_strr_out): ""
+    set(_strr_i): 0
+    while(_): {_strr_i < count} [
+        concat(_strr_out): _strr_out s
+        set(_strr_i): {_strr_i + 1}
+    ]
+    set(r): _strr_out
+]
+
+# --- UTF-8 ------------------------------------------------------------------
+# Text stays a byte string; these helpers step over whole characters. Byte
+# indexes passed in are expected to sit on character boundaries. Malformed
+# bytes count as one character each, so no input can stall a loop.
+#   utf8_len(r): b            -> bytes in the sequence led by byte b (1..4)
+#   utf8_next(r): s i         -> index of the character after the one at i
+#   utf8_prev(r): s i         -> index where the character before i starts
+#   utf8_count(r): s          -> number of characters in s
+#   utf8_index(r): s column   -> byte index of character `column`, or len(s)
+#   utf8_column(r): s i       -> number of characters before byte index i
+#   utf8_from_bytes(r): v     -> string built from a vector of byte values
+
+utf8_len(r): b [
+    set(r): 1
+    if(_): {b >= 192 && b < 224} [
+        set(r): 2
+    ]
+    elif(_): {b >= 224 && b < 240} [
+        set(r): 3
+    ]
+    elif(_): {b >= 240 && b < 248} [
+        set(r): 4
+    ]
+]
+
+utf8_next(r): s i [
+    len(_u8n_n): s
+    set(r): i
+    if(_): {i < _u8n_n} [
+        byte(_u8n_b): s i
+        utf8_len(_u8n_k): _u8n_b
+        set(r): {i + 1}
+        set(_u8n_k): {_u8n_k - 1}
+        set(_u8n_go): {_u8n_k > 0 && r < _u8n_n}
+        while(_): _u8n_go [
+            byte(_u8n_b): s r
+            set(_u8n_go): {_u8n_b >= 128 && _u8n_b < 192}
+            if(_): _u8n_go [
+                set(r): {r + 1}
+                set(_u8n_k): {_u8n_k - 1}
+                set(_u8n_go): {_u8n_k > 0 && r < _u8n_n}
+            ]
+        ]
+    ]
+]
+
+utf8_prev(r): s i [
+    set(r): i
+    if(_): {i > 0} [
+        set(r): {i - 1}
+        set(_u8p_steps): 1
+        set(_u8p_go): {r > 0}
+        while(_): _u8p_go [
+            byte(_u8p_b): s r
+            set(_u8p_go): {_u8p_b >= 128 && _u8p_b < 192 && r > 0 && _u8p_steps < 4}
+            if(_): _u8p_go [
+                set(r): {r - 1}
+                set(_u8p_steps): {_u8p_steps + 1}
+            ]
+        ]
+        # A run of continuation bytes without a lead counts byte by byte.
+        byte(_u8p_b): s r
+        if(_): {_u8p_b >= 128 && _u8p_b < 192} [
+            set(r): {i - 1}
+        ]
+        else(_): [
+            utf8_next(_u8p_end): s r
+            if(_): {_u8p_end != i} [
+                set(r): {i - 1}
+            ]
+        ]
+    ]
+]
+
+utf8_count(r): s [
+    len(_u8c_n): s
+    set(_u8c_i): 0
+    set(r): 0
+    while(_): {_u8c_i < _u8c_n} [
+        utf8_next(_u8c_i): s _u8c_i
+        set(r): {r + 1}
+    ]
+]
+
+utf8_index(r): s column [
+    len(_u8i_n): s
+    set(r): 0
+    set(_u8i_k): 0
+    while(_): {_u8i_k < column && r < _u8i_n} [
+        utf8_next(r): s r
+        set(_u8i_k): {_u8i_k + 1}
+    ]
+]
+
+utf8_column(r): s i [
+    set(_u8col_at): 0
+    set(r): 0
+    while(_): {_u8col_at < i} [
+        utf8_next(_u8col_next): s _u8col_at
+        if(_): {_u8col_next = _u8col_at} [
+            set(_u8col_at): i
+        ]
+        else(_): [
+            set(_u8col_at): _u8col_next
+            set(r): {r + 1}
+        ]
+    ]
+]
+
+utf8_from_bytes(r): v [
+    len(_u8fb_n): v
+    set(_u8fb_i): 0
+    set(r): ""
+    while(_): {_u8fb_i < _u8fb_n} [
+        at(_u8fb_b): v _u8fb_i
+        chr(_u8fb_c): _u8fb_b
+        concat(r): r _u8fb_c
+        set(_u8fb_i): {_u8fb_i + 1}
+    ]
+]
+
+# --- More text helpers ------------------------------------------------------
+# Every function below keeps its temporaries local (USSR has per-call
+# locals), so they never clash with the caller's names.
+#   str_upper(r): s              -> ASCII upper case (str_lower's mirror)
+#   str_lower_ru(r): s / str_upper_ru(r): s
+#                                -> case mapping that also covers Cyrillic
+#                                   (А-Я, а-я, Ё/ё) in UTF-8
+#   str_title(r): s              -> first letter of each word upper case
+#   str_split(v): s sep          -> pieces between each sep (sep "" splits
+#                                   into characters); empty pieces stay
+#   str_split_max(v): s sep max  -> at most max pieces, the last keeps the rest
+#   str_join(r): v sep           -> items joined with sep (numbers converted)
+#   str_replace(r): s from to    -> every from replaced by to
+#   str_replace_n(r): s from to count -> only the first count of them
+#   str_rfind(r): s needle       -> last index of needle, or -1
+#   str_count(r): s needle       -> non-overlapping occurrences
+#   str_starts(r): s prefix / str_ends(r): s suffix / str_contains(r): s part
+#   str_pad_left(r): s width fill / str_pad_right(r): s width fill
+#   str_center(r): s width fill  -> padded to width characters (UTF-8 aware)
+#   str_reverse(r): s            -> characters in reverse order, UTF-8-safe
+#   str_compare(r): a b          -> -1, 0 or 1 by bytes
+#   str_compare_fold(r): a b     -> the same, ignoring ASCII case
+#   str_natcmp(r): a b           -> natural order: "file2" before "file10"
+#   str_to_int(r): s base        -> integer from text in base 2..36 (an
+#                                   optional 0x/0b/0o prefix is accepted);
+#                                   null when a digit is invalid
+#   str_from_int_base(r): n base -> text of n in base 2..36, lower case
+#   str_group(r): n sep          -> integer with a thousands separator
+#   str_fixed(r): x digits       -> exactly `digits` decimals ("3.10")
+#   str_escape(r): s             -> C/JSON/USSR escapes: \" \\ \n \r \t,
+#                                   other control bytes as \u00XX
+#   str_unescape(r): s           -> the reverse (also \uXXXX for ASCII
+#                                   and two- and three-byte UTF-8)
+#   str_format(r): pattern args  -> "{0} of {1}" filled from vector args;
+#                                   "{{" and "}}" are literal braces
+#   str_levenshtein(r): a b      -> edit distance in bytes
+#   str_fuzzy(r): pattern text   -> true when pattern's characters appear
+#                                   in text in order (ASCII case folded)
+#   str_wrap(v): s width         -> lines of at most width characters,
+#                                   broken at blanks (long words are split)
+#   str_plural_ru(r): n one few many -> the Russian form for n
+#   str_plural_en(r): n one many -> "one" for 1, else "many"
+#   str_translit(r): s           -> Cyrillic to Latin (GOST-like scheme)
+
+str_upper(r): s [
+    len(n): s
+    set(i): 0
+    set(r): ""
+    while(_): {i < n} [
+        byte(b): s i
+        if(_): {b >= 97 && b <= 122} [
+            at(c): "ABCDEFGHIJKLMNOPQRSTUVWXYZ" {b - 97}
+        ]
+        else(_): [
+            at(c): s i
+        ]
+        concat(r): r c
+        set(i): {i + 1}
+    ]
+]
+
+# Cyrillic in UTF-8: А-П D0 90-9F, Р-Я D0 A0-AF, а-п D0 B0-BF, р-я D1 80-8F,
+# Ё D0 81, ё D1 91.
+str_upper_ru(r): s [
+    len(n): s
+    set(i): 0
+    set(r): ""
+    while(_): {i < n} [
+        byte(b): s i
+        set(b2): 0
+        if(_): {i + 1 < n} [
+            byte(b2): s {i + 1}
+        ]
+        if(_): {b >= 97 && b <= 122} [
+            chr(c): {b - 32}
+            concat(r): r c
+            set(i): {i + 1}
+        ]
+        elif(_): {b = 208 && b2 >= 176 && b2 <= 191} [
+            chr(c2): {b2 - 32}
+            chr(lead): 208
+            concat(r): r lead c2
+            set(i): {i + 2}
+        ]
+        elif(_): {b = 209 && b2 >= 128 && b2 <= 143} [
+            chr(c2): {b2 + 32}
+            chr(lead): 208
+            concat(r): r lead c2
+            set(i): {i + 2}
+        ]
+        elif(_): {b = 209 && b2 = 145} [
+            concat(r): r "Ё"
+            set(i): {i + 2}
+        ]
+        else(_): [
+            chr(c): b
+            concat(r): r c
+            set(i): {i + 1}
+        ]
+    ]
+]
+
+str_lower_ru(r): s [
+    len(n): s
+    set(i): 0
+    set(r): ""
+    while(_): {i < n} [
+        byte(b): s i
+        set(b2): 0
+        if(_): {i + 1 < n} [
+            byte(b2): s {i + 1}
+        ]
+        if(_): {b >= 65 && b <= 90} [
+            chr(c): {b + 32}
+            concat(r): r c
+            set(i): {i + 1}
+        ]
+        elif(_): {b = 208 && b2 >= 144 && b2 <= 159} [
+            chr(c2): {b2 + 32}
+            chr(lead): 208
+            concat(r): r lead c2
+            set(i): {i + 2}
+        ]
+        elif(_): {b = 208 && b2 >= 160 && b2 <= 175} [
+            chr(c2): {b2 - 32}
+            chr(lead): 209
+            concat(r): r lead c2
+            set(i): {i + 2}
+        ]
+        elif(_): {b = 208 && b2 = 129} [
+            concat(r): r "ё"
+            set(i): {i + 2}
+        ]
+        else(_): [
+            chr(c): b
+            concat(r): r c
+            set(i): {i + 1}
+        ]
+    ]
+]
+
+str_title(r): s [
+    len(n): s
+    set(i): 0
+    set(r): ""
+    set(start): true
+    while(_): {i < n} [
+        utf8_next(j): s i
+        slice(c): s i {j - i}
+        byte(b): s i
+        set(letter): {(b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b >= 192}
+        if(_): {start && letter} [
+            str_upper_ru(c): c
+        ]
+        elif(_): letter [
+            str_lower_ru(c): c
+        ]
+        concat(r): r c
+        set(start): {letter = false && (b = 32 || b = 9 || b = 10 || b = 45)}
+        if(_): {letter = false && start = false} [
+            set(start): {b = 32 || b = 9 || b = 10 || b = 45 || b = 95}
+        ]
+        set(i): j
+    ]
+]
+
+str_split(r): s sep [
+    str_split_max(r): s sep 0
+]
+
+str_split_max(r): s sep max [
+    vec(r): ""
+    len(n): s
+    len(m): sep
+    if(_): {m = 0} [
+        set(i): 0
+        while(_): {i < n} [
+            utf8_next(j): s i
+            len(k): r
+            if(_): {max > 0 && k = max - 1} [
+                set(j): n
+            ]
+            slice(c): s i {j - i}
+            push(_): r c
+            set(i): j
+        ]
+        return(r): r
+    ]
+    set(from): 0
+    set(go): true
+    while(_): go [
+        len(k): r
+        set(at): {0 - 1}
+        if(_): {max = 0 || k < max - 1} [
+            str_find(at): s sep from
+        ]
+        if(_): {at < 0} [
+            slice(piece): s from {n - from}
+            push(_): r piece
+            set(go): false
+        ]
+        else(_): [
+            slice(piece): s from {at - from}
+            push(_): r piece
+            set(from): {at + m}
+        ]
+    ]
+]
+
+str_join(r): v sep [
+    len(n): v
+    set(i): 0
+    set(r): ""
+    while(_): {i < n} [
+        at(item): v i
+        typeof(t): item
+        if(_): {t = "integer"} [
+            str_from_int(item): item
+        ]
+        elif(_): {t = "real"} [
+            str_from_number(item): item 6
+        ]
+        elif(_): {t = "boolean"} [
+            if(_): item [
+                set(item): "true"
+            ]
+            else(_): [
+                set(item): "false"
+            ]
+        ]
+        elif(_): {t = "null"} [
+            set(item): "null"
+        ]
+        if(_): {i > 0} [
+            concat(r): r sep
+        ]
+        concat(r): r item
+        set(i): {i + 1}
+    ]
+]
+
+str_replace(r): s from to [
+    str_replace_n(r): s from to {0 - 1}
+]
+
+str_replace_n(r): s from to count [
+    len(n): s
+    len(m): from
+    set(r): ""
+    if(_): {m = 0} [
+        set(r): s
+        return(r): r
+    ]
+    set(at): 0
+    set(done): 0
+    set(go): true
+    while(_): go [
+        set(hit): {0 - 1}
+        if(_): {count < 0 || done < count} [
+            str_find(hit): s from at
+        ]
+        if(_): {hit < 0} [
+            slice(rest): s at {n - at}
+            concat(r): r rest
+            set(go): false
+        ]
+        else(_): [
+            slice(piece): s at {hit - at}
+            concat(r): r piece to
+            set(at): {hit + m}
+            set(done): {done + 1}
+        ]
+    ]
+]
+
+str_rfind(r): s needle [
+    len(n): s
+    len(m): needle
+    set(i): {n - m}
+    set(r): {0 - 1}
+    while(_): {r < 0 && i >= 0} [
+        slice(piece): s i m
+        if(_): {piece = needle} [
+            set(r): i
+        ]
+        set(i): {i - 1}
+    ]
+]
+
+str_count(r): s needle [
+    len(m): needle
+    set(r): 0
+    if(_): {m > 0} [
+        str_find(at): s needle 0
+        while(_): {at >= 0} [
+            set(r): {r + 1}
+            str_find(at): s needle {at + m}
+        ]
+    ]
+]
+
+str_starts(r): s prefix [
+    len(n): s
+    len(m): prefix
+    set(r): false
+    if(_): {m <= n} [
+        slice(head): s 0 m
+        set(r): {head = prefix}
+    ]
+]
+
+str_ends(r): s suffix [
+    len(n): s
+    len(m): suffix
+    set(r): false
+    if(_): {m <= n} [
+        slice(tail): s {n - m} m
+        set(r): {tail = suffix}
+    ]
+]
+
+str_contains(r): s part [
+    str_find(at): s part 0
+    set(r): {at >= 0}
+]
+
+str_pad_left(r): s width fill [
+    utf8_count(k): s
+    set(r): s
+    if(_): {fill = ""} [
+        set(fill): " "
+    ]
+    while(_): {k < width} [
+        concat(r): fill r
+        set(k): {k + 1}
+    ]
+]
+
+str_pad_right(r): s width fill [
+    utf8_count(k): s
+    set(r): s
+    if(_): {fill = ""} [
+        set(fill): " "
+    ]
+    while(_): {k < width} [
+        concat(r): r fill
+        set(k): {k + 1}
+    ]
+]
+
+str_center(r): s width fill [
+    utf8_count(k): s
+    set(r): s
+    if(_): {fill = ""} [
+        set(fill): " "
+    ]
+    set(left): true
+    # extra space goes to the right first, like Python's str.center
+    while(_): {k < width} [
+        if(_): left [
+            concat(r): r fill
+        ]
+        else(_): [
+            concat(r): fill r
+        ]
+        set(left): {left = false}
+        set(k): {k + 1}
+    ]
+]
+
+str_reverse(r): s [
+    len(n): s
+    set(i): 0
+    set(r): ""
+    while(_): {i < n} [
+        utf8_next(j): s i
+        slice(c): s i {j - i}
+        concat(r): c r
+        set(i): j
+    ]
+]
+
+str_compare(r): a b [
+    set(r): 0
+    if(_): {a = b} [
+        return(r): 0
+    ]
+    len(na): a
+    len(nb): b
+    set(i): 0
+    while(_): {r = 0 && i < na && i < nb} [
+        byte(x): a i
+        byte(y): b i
+        if(_): {x < y} [
+            set(r): {0 - 1}
+        ]
+        elif(_): {x > y} [
+            set(r): 1
+        ]
+        set(i): {i + 1}
+    ]
+    if(_): {r = 0} [
+        if(_): {na < nb} [
+            set(r): {0 - 1}
+        ]
+        elif(_): {na > nb} [
+            set(r): 1
+        ]
+    ]
+]
+
+str_compare_fold(r): a b [
+    str_lower(la): a
+    str_lower(lb): b
+    str_compare(r): la lb
+]
+
+# Runs of digits compare by value, everything else byte by byte, case folded.
+str_natcmp(r): a b [
+    str_lower(a): a
+    str_lower(b): b
+    len(na): a
+    len(nb): b
+    set(i): 0
+    set(j): 0
+    set(r): 0
+    while(_): {r = 0 && i < na && j < nb} [
+        byte(x): a i
+        byte(y): b j
+        if(_): {x >= 48 && x <= 57 && y >= 48 && y <= 57} [
+            set(vi): 0
+            set(go): true
+            while(_): go [
+                byte(x): a i
+                set(go): {x >= 48 && x <= 57}
+                if(_): go [
+                    set(vi): {vi * 10 + x - 48}
+                    set(i): {i + 1}
+                    set(go): {i < na}
+                ]
+            ]
+            set(vj): 0
+            set(go): true
+            while(_): go [
+                byte(y): b j
+                set(go): {y >= 48 && y <= 57}
+                if(_): go [
+                    set(vj): {vj * 10 + y - 48}
+                    set(j): {j + 1}
+                    set(go): {j < nb}
+                ]
+            ]
+            if(_): {vi < vj} [
+                set(r): {0 - 1}
+            ]
+            elif(_): {vi > vj} [
+                set(r): 1
+            ]
+        ]
+        else(_): [
+            if(_): {x < y} [
+                set(r): {0 - 1}
+            ]
+            elif(_): {x > y} [
+                set(r): 1
+            ]
+            set(i): {i + 1}
+            set(j): {j + 1}
+        ]
+    ]
+    if(_): {r = 0} [
+        set(ra): {na - i}
+        set(rb): {nb - j}
+        if(_): {ra < rb} [
+            set(r): {0 - 1}
+        ]
+        elif(_): {ra > rb} [
+            set(r): 1
+        ]
+    ]
+]
+
+str_digit_value(r): b [
+    set(r): {0 - 1}
+    if(_): {b >= 48 && b <= 57} [
+        set(r): {b - 48}
+    ]
+    elif(_): {b >= 97 && b <= 122} [
+        set(r): {b - 87}
+    ]
+    elif(_): {b >= 65 && b <= 90} [
+        set(r): {b - 55}
+    ]
+]
+
+str_to_int(r): s base [
+    str_trim(t): s
+    str_lower(t): t
+    len(n): t
+    set(i): 0
+    set(neg): false
+    set(r): null
+    if(_): {n = 0} [
+        return(r): r
+    ]
+    byte(b): t 0
+    if(_): {b = 45 || b = 43} [
+        set(neg): {b = 45}
+        set(i): 1
+    ]
+    if(_): {i + 2 <= n} [
+        slice(pre): t i 2
+        if(_): {(pre = "0x" && base = 16) || (pre = "0b" && base = 2) || (pre = "0o" && base = 8)} [
+            set(i): {i + 2}
+        ]
+    ]
+    if(_): {i >= n} [
+        return(r): r
+    ]
+    set(v): 0
+    set(good): true
+    while(_): {good && i < n} [
+        byte(b): t i
+        str_digit_value(d): b
+        if(_): {d < 0 || d >= base} [
+            set(good): false
+        ]
+        else(_): [
+            set(v): {v * base + d}
+        ]
+        set(i): {i + 1}
+    ]
+    if(_): good [
+        set(r): v
+        if(_): neg [
+            set(r): {0 - v}
+        ]
+    ]
+]
+
+str_from_int_base(r): n base [
+    set(r): ""
+    set(neg): {n < 0}
+    set(v): n
+    if(_): neg [
+        set(v): {0 - n}
+    ]
+    if(_): {v = 0} [
+        set(r): "0"
+    ]
+    while(_): {v > 0} [
+        set(d): {v % base}
+        at(c): "0123456789abcdefghijklmnopqrstuvwxyz" d
+        concat(r): c r
+        str_trunc(v): {(v - d) / base}
+    ]
+    if(_): neg [
+        concat(r): "-" r
+    ]
+]
+
+str_group(r): n sep [
+    str_from_int(digits): n
+    set(sign): ""
+    byte(b): digits 0
+    if(_): {b = 45} [
+        set(sign): "-"
+        len(k): digits
+        slice(digits): digits 1 {k - 1}
+    ]
+    len(k): digits
+    set(r): ""
+    set(i): 0
+    while(_): {i < k} [
+        if(_): {i > 0 && (k - i) % 3 = 0} [
+            concat(r): r sep
+        ]
+        at(c): digits i
+        concat(r): r c
+        set(i): {i + 1}
+    ]
+    concat(r): sign r
+]
+
+str_fixed(r): x digits [
+    str_from_number(r): x digits
+    if(_): {digits > 0} [
+        str_find(dot): r "." 0
+        if(_): {dot < 0} [
+            concat(r): r "."
+            len(dot): r
+            set(dot): {dot - 1}
+        ]
+        len(n): r
+        while(_): {n - dot - 1 < digits} [
+            concat(r): r "0"
+            set(n): {n + 1}
+        ]
+    ]
+]
+
+str_escape(r): s [
+    len(n): s
+    set(i): 0
+    set(r): ""
+    while(_): {i < n} [
+        byte(b): s i
+        if(_): {b = 34} [
+            concat(r): r "\\\""
+        ]
+        elif(_): {b = 92} [
+            concat(r): r "\\\\"
+        ]
+        elif(_): {b = 10} [
+            concat(r): r "\\n"
+        ]
+        elif(_): {b = 13} [
+            concat(r): r "\\r"
+        ]
+        elif(_): {b = 9} [
+            concat(r): r "\\t"
+        ]
+        elif(_): {b < 32} [
+            str_from_int_base(h): b 16
+            str_pad_left(h): h 2 "0"
+            concat(r): r "\\u00" h
+        ]
+        else(_): [
+            at(c): s i
+            concat(r): r c
+        ]
+        set(i): {i + 1}
+    ]
+]
+
+# One code point as UTF-8 text (no surrogate pairs above U+FFFF here).
+str_utf8_char(r): cp [
+    if(_): {cp < 128} [
+        chr(r): cp
+    ]
+    elif(_): {cp < 2048} [
+        chr(a): {192 + (cp >> 6)}
+        chr(b): {128 + (cp & 63)}
+        concat(r): a b
+    ]
+    elif(_): {cp < 65536} [
+        chr(a): {224 + (cp >> 12)}
+        chr(b): {128 + ((cp >> 6) & 63)}
+        chr(c): {128 + (cp & 63)}
+        concat(r): a b c
+    ]
+    else(_): [
+        chr(a): {240 + (cp >> 18)}
+        chr(b): {128 + ((cp >> 12) & 63)}
+        chr(c): {128 + ((cp >> 6) & 63)}
+        chr(d): {128 + (cp & 63)}
+        concat(r): a b c d
+    ]
+]
+
+str_unescape(r): s [
+    len(n): s
+    set(i): 0
+    set(r): ""
+    while(_): {i < n} [
+        byte(b): s i
+        if(_): {b = 92 && i + 1 < n} [
+            byte(e): s {i + 1}
+            set(i): {i + 2}
+            if(_): {e = 110} [
+                concat(r): r "\n"
+            ]
+            elif(_): {e = 116} [
+                concat(r): r "\t"
+            ]
+            elif(_): {e = 114} [
+                concat(r): r "\r"
+            ]
+            elif(_): {e = 98} [
+                chr(c): 8
+                concat(r): r c
+            ]
+            elif(_): {e = 102} [
+                chr(c): 12
+                concat(r): r c
+            ]
+            elif(_): {e = 117 && i + 4 <= n} [
+                slice(hex): s i 4
+                str_to_int(cp): hex 16
+                if(_): {cp = null || cp = 0} [
+                    concat(r): r "\\u" hex
+                ]
+                else(_): [
+                    str_utf8_char(c): cp
+                    concat(r): r c
+                ]
+                set(i): {i + 4}
+            ]
+            else(_): [
+                chr(c): e
+                concat(r): r c
+            ]
+        ]
+        else(_): [
+            at(c): s i
+            concat(r): r c
+            set(i): {i + 1}
+        ]
+    ]
+]
+
+str_format(r): pattern args [
+    len(n): pattern
+    len(nargs): args
+    set(i): 0
+    set(r): ""
+    while(_): {i < n} [
+        byte(b): pattern i
+        set(b2): 0
+        if(_): {i + 1 < n} [
+            byte(b2): pattern {i + 1}
+        ]
+        if(_): {b = 123 && b2 = 123} [
+            concat(r): r "{"
+            set(i): {i + 2}
+        ]
+        elif(_): {b = 125 && b2 = 125} [
+            concat(r): r "}"
+            set(i): {i + 2}
+        ]
+        elif(_): {b = 123} [
+            str_find(close): pattern "}" i
+            set(k): null
+            if(_): {close > i} [
+                slice(inner): pattern {i + 1} {close - i - 1}
+                str_to_int(k): inner 10
+            ]
+            if(_): {k = null} [
+                concat(r): r "{"
+                set(i): {i + 1}
+            ]
+            else(_): [
+                if(_): {k >= 0 && k < nargs} [
+                    vec(one): ""
+                    at(item): args k
+                    push(_): one item
+                    str_join(text): one ""
+                    concat(r): r text
+                ]
+                set(i): {close + 1}
+            ]
+        ]
+        else(_): [
+            at(c): pattern i
+            concat(r): r c
+            set(i): {i + 1}
+        ]
+    ]
+]
+
+str_levenshtein(r): a b [
+    len(na): a
+    len(nb): b
+    vec(prev): ""
+    set(j): 0
+    while(_): {j <= nb} [
+        push(_): prev j
+        set(j): {j + 1}
+    ]
+    set(i): 1
+    while(_): {i <= na} [
+        vec(cur): ""
+        push(_): cur i
+        byte(x): a {i - 1}
+        set(j): 1
+        while(_): {j <= nb} [
+            byte(y): b {j - 1}
+            set(cost): 1
+            if(_): {x = y} [
+                set(cost): 0
+            ]
+            at(del): prev j
+            at(ins): cur {j - 1}
+            at(sub): prev {j - 1}
+            set(best): {del + 1}
+            if(_): {ins + 1 < best} [
+                set(best): {ins + 1}
+            ]
+            if(_): {sub + cost < best} [
+                set(best): {sub + cost}
+            ]
+            push(_): cur best
+            set(j): {j + 1}
+        ]
+        set(prev): cur
+        set(i): {i + 1}
+    ]
+    at(r): prev nb
+]
+
+str_fuzzy(r): pattern text [
+    str_lower(p): pattern
+    str_lower(t): text
+    len(np): p
+    len(nt): t
+    set(i): 0
+    set(j): 0
+    while(_): {i < np && j < nt} [
+        byte(x): p i
+        byte(y): t j
+        if(_): {x = y} [
+            set(i): {i + 1}
+        ]
+        set(j): {j + 1}
+    ]
+    set(r): {i = np}
+]
+
+str_wrap(r): s width [
+    vec(r): ""
+    re_split(words): "[ \\t\\n]+" s
+    set(line): ""
+    set(lw): 0
+    len(nw): words
+    set(k): 0
+    while(_): {k < nw} [
+        at(w): words k
+        utf8_count(ww): w
+        if(_): {ww > 0} [
+            # a word longer than the width is cut into pieces
+            while(_): {ww > width} [
+                if(_): {lw > 0} [
+                    push(_): r line
+                    set(line): ""
+                    set(lw): 0
+                ]
+                utf8_index(cut): w width
+                slice(head): w 0 cut
+                push(_): r head
+                len(wn): w
+                slice(w): w cut {wn - cut}
+                utf8_count(ww): w
+            ]
+            if(_): {lw = 0} [
+                set(line): w
+                set(lw): ww
+            ]
+            elif(_): {lw + 1 + ww <= width} [
+                concat(line): line " " w
+                set(lw): {lw + 1 + ww}
+            ]
+            else(_): [
+                push(_): r line
+                set(line): w
+                set(lw): ww
+            ]
+        ]
+        set(k): {k + 1}
+    ]
+    if(_): {lw > 0} [
+        push(_): r line
+    ]
+]
+
+str_plural_ru(r): n one few many [
+    set(a): n
+    if(_): {a < 0} [
+        set(a): {0 - a}
+    ]
+    set(m10): {a % 10}
+    set(m100): {a % 100}
+    set(r): many
+    if(_): {m10 = 1 && m100 != 11} [
+        set(r): one
+    ]
+    elif(_): {m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)} [
+        set(r): few
+    ]
+]
+
+str_plural_en(r): n one many [
+    set(r): many
+    if(_): {n = 1 || n = 0 - 1} [
+        set(r): one
+    ]
+]
+
+str_translit(r): s [
+    set(lower): "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+    vec(latin): ""
+    str_split(latin): "a,b,v,g,d,e,yo,zh,z,i,y,k,l,m,n,o,p,r,s,t,u,f,kh,ts,ch,sh,shch,,y,,e,yu,ya" ","
+    str_split(chars): lower ""
+    len(n): s
+    set(i): 0
+    set(r): ""
+    while(_): {i < n} [
+        utf8_next(j): s i
+        slice(c): s i {j - i}
+        set(out): c
+        if(_): {j - i = 2} [
+            str_lower_ru(lc): c
+            set(upper): {lc != c}
+            set(k): 0
+            set(found): false
+            while(_): {found = false && k < 33} [
+                at(ck): chars k
+                if(_): {ck = lc} [
+                    at(out): latin k
+                    set(found): true
+                    if(_): {upper} [
+                        len(on): out
+                        if(_): {on > 0} [
+                            slice(first): out 0 1
+                            slice(rest): out 1 {on - 1}
+                            str_upper(first): first
+                            concat(out): first rest
+                        ]
+                    ]
+                ]
+                set(k): {k + 1}
+            ]
+        ]
+        concat(r): r out
+        set(i): j
+    ]
+]
